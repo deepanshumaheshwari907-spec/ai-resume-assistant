@@ -41,6 +41,36 @@ ROLE_PROFILES: Dict[str, RoleProfile] = {
             "nlp", "vision", "data", "algorithm",
         ),
     ),
+
+    # RESUMEAI_AI_ENGINEER_PROFILE_V2
+    "ai engineer": RoleProfile(
+        name="AI Engineer",
+        skills=(
+            "python", "machine learning", "deep learning", "generative ai",
+            "llm", "pytorch", "tensorflow", "scikit-learn", "pandas",
+            "numpy", "sql", "fastapi", "prompt engineering", "rag",
+            "embeddings", "vector database", "model evaluation", "nlp",
+            "computer vision", "docker", "git",
+        ),
+        synonyms={
+            "machine learning": ("ml",),
+            "deep learning": ("neural networks", "cnn", "rnn", "transformer"),
+            "generative ai": ("genai", "generative artificial intelligence"),
+            "llm": ("large language model", "large language models"),
+            "scikit-learn": ("sklearn",),
+            "prompt engineering": ("prompt design",),
+            "rag": ("retrieval augmented generation", "retrieval-augmented generation"),
+            "embeddings": ("vector embeddings",),
+            "vector database": ("vector db", "vector store", "chroma", "pinecone", "weaviate", "faiss"),
+            "model evaluation": ("model validation", "evaluation metrics"),
+        },
+        role_terms=(
+            "ai", "artificial intelligence", "machine learning", "deep learning",
+            "generative ai", "llm", "model development", "model evaluation",
+            "python", "nlp", "computer vision", "rag", "inference",
+        ),
+    ),
+
     "ml engineer": RoleProfile(
         name="ML Engineer",
         skills=(
@@ -170,18 +200,28 @@ def _norm(text: str) -> str:
 
 
 def _has_phrase(text: str, phrase: str) -> bool:
-    """Match terms without false positives such as 'ml' inside unrelated words."""
-    p = _norm(phrase)
-    if not p:
+    """Match complete tokens and phrases; avoid Java matching JavaScript."""
+    normalized_text = _norm(text)
+    normalized_phrase = _norm(phrase)
+    if not normalized_text or not normalized_phrase:
         return False
-    if len(p) <= 3 or any(ch in p for ch in "+#./"):
-        return re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", text) is not None
-    return p in text
+    parts = re.split(r"\s+", normalized_phrase)
+    pattern = r"(?<![a-z0-9])" + r"\s+".join(
+        re.escape(part) for part in parts
+    ) + r"(?![a-z0-9])"
+    return re.search(pattern, normalized_text) is not None
 
 
 def _first_role_key(job_role: str) -> str:
     role = _norm(job_role)
     replacements = {
+        "ai engineering": "ai engineer",
+        "ai engineer": "ai engineer",
+        "artificial intelligence engineer": "ai engineer",
+        "artificial intelligence engineering": "ai engineer",
+        "generative ai engineer": "ai engineer",
+        "genai engineer": "ai engineer",
+        "ai/ml engineering": "ai/ml engineer",
         "ai ml engineer": "ai/ml engineer",
         "ai / ml engineer": "ai/ml engineer",
         "aiml engineer": "ai/ml engineer",
@@ -239,17 +279,76 @@ def _coverage(text: str, terms: Iterable[str], synonyms: Dict[str, Tuple[str, ..
     return len(matched), matched, missing
 
 
+_SECTION_HEADINGS = {
+    "summary": {
+        "summary", "professional summary", "profile", "professional profile",
+        "career objective", "objective",
+    },
+    "skills": {
+        "skills", "technical skills", "core skills", "key skills",
+        "core competencies",
+    },
+    "experience": {
+        "experience", "work experience", "professional experience",
+        "employment history", "internship experience",
+    },
+    "projects": {
+        "projects", "academic projects", "personal projects", "selected projects",
+    },
+    "education": {
+        "education", "academic background", "academic qualification",
+    },
+    "certifications": {
+        "certifications", "certificates", "licenses", "courses",
+    },
+}
+
+def _heading_key(line: str) -> str:
+    value = (line or "").strip()
+    value = re.sub(r"^\\s{0,3}#{1,6}\\s*", "", value)
+    value = re.sub(r"^\\s*[-•*▪▸]+\\s*", "", value)
+    value = re.sub(r"^\\s*\\d+[.)]\\s*", "", value)
+    value = re.sub(r"[*_`~]", "", value)
+    value = _norm(value).strip().rstrip(":").strip()
+    return re.sub(r"\\s+", " ", value)
+
+def _section_heading_for_line(line: str):
+    key = _heading_key(line)
+    if not key:
+        return None
+    for section, headings in _SECTION_HEADINGS.items():
+        for heading in headings:
+            if key == heading or key.startswith(heading + ":"):
+                return section
+    return None
+
+def _extract_section_lines(raw: str, target_sections: set):
+    selected = []
+    active_section = None
+    headings_detected = False
+
+    for line in (raw or "").splitlines():
+        section = _section_heading_for_line(line)
+        if section:
+            headings_detected = True
+            active_section = section
+            continue
+        if active_section in target_sections and line.strip():
+            selected.append(line.strip())
+
+    return selected, headings_detected
+
 def _section_presence(raw: str) -> Dict[str, bool]:
-    text = _norm(raw)
-    sections = {
-        "summary": ("summary", "professional summary", "profile"),
-        "skills": ("skills", "technical skills", "core skills"),
-        "experience": ("experience", "work experience", "internship", "employment"),
-        "projects": ("projects", "academic projects", "personal projects"),
-        "education": ("education", "academic background", "academic qualification"),
-        "certifications": ("certifications", "certification", "courses"),
+    found = {
+        section
+        for line in (raw or "").splitlines()
+        if (section := _section_heading_for_line(line))
     }
-    return {name: any(variant in text for variant in variants) for name, variants in sections.items()}
+    return {
+        section: section in found
+        for section in ("summary", "skills", "experience", "projects",
+                        "education", "certifications")
+    }
 
 
 def _evidence_score(raw: str, patterns: Iterable[str], max_score: int) -> int:
@@ -266,21 +365,27 @@ def _evidence_score(raw: str, patterns: Iterable[str], max_score: int) -> int:
 
 
 def _experience_project_score(raw: str, profile: RoleProfile) -> int:
-    """Score role-relevant evidence in experience/project content, not raw length."""
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
-    if not lines:
+    """Score role evidence specifically inside experience/project sections."""
+    lines, headings_detected = _extract_section_lines(
+        raw, {"experience", "projects"}
+    )
+
+    if headings_detected and not lines:
         return 0
+
+    # Fallback for resumes whose PDF extraction loses section headings.
+    if not headings_detected:
+        lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
 
     role_hit_lines = 0
     keyword_hit_lines = 0
+
     for line in lines:
-        normalized = _norm(line)
-        if any(_has_phrase(normalized, term) for term in profile.role_terms):
+        if any(_has_phrase(line, term) for term in profile.role_terms):
             role_hit_lines += 1
-        if any(_has_phrase(normalized, term) for term in profile.skills):
+        if any(_has_phrase(line, term) for term in profile.skills):
             keyword_hit_lines += 1
 
-    # Cap influence so one huge keyword-dense resume does not automatically max this category.
     relevant = min(12, role_hit_lines + keyword_hit_lines)
     score = round((relevant / 12) * 16)
 
@@ -289,32 +394,61 @@ def _experience_project_score(raw: str, profile: RoleProfile) -> int:
         score += 2
     if presence["projects"]:
         score += 2
+
+    # Without detectable sections, do not award a maximum-confidence score.
+    if not headings_detected:
+        score = min(score, 12)
+
     return min(20, score)
 
 
 def _impact_score(raw: str) -> int:
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
-    if not lines:
-        return 0
-    candidates = [line for line in lines if re.match(r"^(?:[-•*▪▸]|\d+[.)])\s*", line)] or lines
-    quantified = 0
-    strong_action = 0
-    for line in candidates[:20]:
-        if re.search(
-            r"\b\d+(?:\.\d+)?\s*(?:%|x|k|m|hrs?|hours?|days?|weeks?|months?|users?|records?|ms|s)\b",
-            line,
-            re.I,
-        ) or re.search(r"\b\d+(?:\.\d+)?%\b", line):
-            quantified += 1
-        if re.match(
-            r"^(?:[-•*▪▸]|\d+[.)])\s*(?:built|developed|designed|implemented|created|optimized|automated|improved|trained|deployed|integrated|analyzed|led|engineered|launched)\b",
-            line,
-            re.I,
-        ):
-            strong_action += 1
+    """Reward measurable outcomes and action-led evidence in work/projects."""
+    lines, headings_detected = _extract_section_lines(
+        raw, {"experience", "projects"}
+    )
 
-    evidence = min(7, round((quantified / max(1, min(len(candidates), 10))) * 7))
+    if headings_detected and not lines:
+        return 0
+
+    if not headings_detected:
+        lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
+
+    bullet_lines = [
+        line for line in lines
+        if re.match(r"^\s*(?:[-•*▪▸]|\d+[.)])\s*", line)
+    ]
+    candidates = bullet_lines or lines
+    candidates = candidates[:20]
+
+    metric_pattern = re.compile(
+        r"(?<![a-z0-9])\d+(?:[.,]\d+)?\s*"
+        r"(?:%|percent\b|x\b|times\b|k\b|m\b|ms\b|s\b|"
+        r"seconds?\b|minutes?\b|hours?\b|hrs?\b|days?\b|"
+        r"weeks?\b|months?\b|users?\b|records?\b|rows?\b|"
+        r"clients?\b|requests?\b|transactions?\b|models?\b|"
+        r"projects?\b|applications?\b|documents?\b|datasets?\b)",
+        re.I,
+    )
+
+    action_pattern = re.compile(
+        r"^\s*(?:[-•*▪▸]|\d+[.)])?\s*"
+        r"(?:built|developed|designed|implemented|created|optimized|"
+        r"automated|improved|trained|deployed|integrated|analyzed|"
+        r"led|engineered|launched|reduced|increased|delivered|"
+        r"managed|tested)\b",
+        re.I,
+    )
+
+    quantified = sum(bool(metric_pattern.search(line)) for line in candidates)
+    strong_action = sum(bool(action_pattern.search(line)) for line in candidates)
+
+    evidence = min(
+        7,
+        round((quantified / max(1, min(len(candidates), 10))) * 7),
+    )
     action = min(3, strong_action)
+
     return min(10, evidence + action)
 
 
@@ -390,7 +524,7 @@ def calculate_ats_score(resume_text: str, job_role: str) -> Dict[str, object]:
     profile = get_role_profile(job_role)
 
     _, matched_skills, missing_skills = _coverage(text, profile.skills, profile.synonyms)
-    _, matched_roles, _ = _coverage(text, profile.role_terms, {})
+    _, matched_roles, _ = _coverage(text, profile.role_terms, profile.synonyms)
 
     role_alignment = round((len(matched_roles) / max(1, len(profile.role_terms))) * 25)
     skills_coverage = round((len(matched_skills) / max(1, len(profile.skills))) * 25)
