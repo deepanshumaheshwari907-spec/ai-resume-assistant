@@ -510,7 +510,11 @@ Write only a concise explanation. Do not modify any supplied score or keyword ev
     return result
 
 
-def rewrite_resume(resume_text: str, job_role: str) -> str:
+def rewrite_resume(
+    resume_text: str,
+    job_role: str,
+    degree_override: str = "",
+) -> str:
     """Build a structured, role-tailored resume while preserving the legacy API type.
 
     The /rewrite route historically returns a string in ``rewritten_resume``.
@@ -521,7 +525,11 @@ def rewrite_resume(resume_text: str, job_role: str) -> str:
     if not role:
         role = "Software Engineer"
 
-    structured_resume = tailor_resume(resume_text, role)
+    structured_resume = tailor_resume(
+        resume_text,
+        role,
+        degree_override=degree_override,
+    )
     return json.dumps(structured_resume, ensure_ascii=False)
 
 
@@ -685,25 +693,192 @@ def _extract_resume_identity(resume_text: str) -> dict[str, list[str] | str]:
     }
 
 
+# RESUMEAI_DETERMINISTIC_SKILL_CATEGORIES_V1
+_SKILL_CATEGORY_OVERRIDES = {
+    # Frontend frameworks, markup, styling, and browser-side tooling.
+    "react": "Frontend",
+    "react.js": "Frontend",
+    "next.js": "Frontend",
+    "nextjs": "Frontend",
+    "angular": "Frontend",
+    "vue": "Frontend",
+    "vue.js": "Frontend",
+    "html": "Frontend",
+    "html5": "Frontend",
+    "html & css": "Frontend",
+    "html & css (basic)": "Frontend",
+    "css": "Frontend",
+    "css3": "Frontend",
+    "tailwind": "Frontend",
+    "tailwind css": "Frontend",
+    "bootstrap": "Frontend",
+    "redux": "Frontend",
+    "vite": "Frontend",
+    "webpack": "Frontend",
+
+    # Programming languages.
+    "python": "Programming Languages",
+    "java": "Programming Languages",
+    "javascript": "Programming Languages",
+    "typescript": "Programming Languages",
+    "c": "Programming Languages",
+    "c++": "Programming Languages",
+    "c#": "Programming Languages",
+    "go": "Programming Languages",
+    "rust": "Programming Languages",
+    "php": "Programming Languages",
+    "ruby": "Programming Languages",
+    "kotlin": "Programming Languages",
+    "swift": "Programming Languages",
+    "r": "Programming Languages",
+    "scripting": "Other Technical Skills",
+
+    # Server-side frameworks, API technologies, and backend libraries.
+    "fastapi": "Backend & APIs",
+    "django": "Backend & APIs",
+    "flask": "Backend & APIs",
+    "node.js": "Backend & APIs",
+    "nodejs": "Backend & APIs",
+    "express": "Backend & APIs",
+    "express.js": "Backend & APIs",
+    "rest api": "Backend & APIs",
+    "rest apis": "Backend & APIs",
+    "restful api": "Backend & APIs",
+    "restful apis": "Backend & APIs",
+    "graphql": "Backend & APIs",
+    "sqlalchemy": "Backend & APIs",
+    "uvicorn": "Backend & APIs",
+    "spring boot": "Backend & APIs",
+
+    # Database engines and query technologies.
+    "sql": "Databases",
+    "mysql": "Databases",
+    "postgresql": "Databases",
+    "postgres": "Databases",
+    "mongodb": "Databases",
+    "sqlite": "Databases",
+    "redis": "Databases",
+    "oracle": "Databases",
+    "firebase": "Databases",
+    "dynamodb": "Databases",
+
+    # ML/AI frameworks and methods.
+    "machine learning": "AI & ML",
+    "deep learning": "AI & ML",
+    "artificial intelligence": "AI & ML",
+    "ai": "AI & ML",
+    "ml": "AI & ML",
+    "nlp": "AI & ML",
+    "natural language processing": "AI & ML",
+    "generative ai": "AI & ML",
+    "llm": "AI & ML",
+    "llms": "AI & ML",
+    "large language models": "AI & ML",
+    "scikit-learn": "AI & ML",
+    "sklearn": "AI & ML",
+    "tensorflow": "AI & ML",
+    "pytorch": "AI & ML",
+    "keras": "AI & ML",
+    "xgboost": "AI & ML",
+    "lightgbm": "AI & ML",
+    "opencv": "AI & ML",
+
+    # Data analysis and scientific computing libraries/tools.
+    "numpy": "Data & Analytics",
+    "pandas": "Data & Analytics",
+    "scipy": "Data & Analytics",
+    "matplotlib": "Data & Analytics",
+    "seaborn": "Data & Analytics",
+    "power bi": "Data & Analytics",
+    "tableau": "Data & Analytics",
+    "excel": "Data & Analytics",
+
+    # Developer tools and cloud platforms.
+    "git": "Tools & Platforms",
+    "github": "Tools & Platforms",
+    "docker": "Tools & Platforms",
+    "aws": "Tools & Platforms",
+    "azure": "Tools & Platforms",
+    "gcp": "Tools & Platforms",
+    "linux": "Tools & Platforms",
+    "postman": "Tools & Platforms",
+    "vercel": "Tools & Platforms",
+    "render": "Tools & Platforms",
+    "jira": "Tools & Platforms",
+}
+
+
+def _canonical_skill_category(skill: str) -> str:
+    """Return a deterministic category for known skill labels.
+
+    Parenthetical proficiency notes are ignored for classification, while the
+    original display label is preserved by _normalize_skills.
+    """
+    normalized = re.sub(r"\s+", " ", _clean_text(skill)).strip().casefold().rstrip(".")
+    lookup_name = re.sub(
+        r"\s*\((?:basic|beginner|intermediate|advanced|proficient|fundamentals)\)$",
+        "",
+        normalized,
+        flags=re.IGNORECASE,
+    ).strip()
+    return _SKILL_CATEGORY_OVERRIDES.get(lookup_name, "")
+
+# RESUMEAI_SKILL_CATEGORY_ALIASES_V1
+_SKILL_CATEGORY_ALIASES = {
+    # Collapse common model-generated labels into one stable display category.
+    "programming": "Programming Languages",
+    "programming language": "Programming Languages",
+    "programming languages": "Programming Languages",
+    "ml / ai": "AI & ML",
+    "ml/ai": "AI & ML",
+    "ai / ml": "AI & ML",
+    "ai/ml": "AI & ML",
+    "ai & ml": "AI & ML",
+    "ai and ml": "AI & ML",
+    "data skill": "Data & Analytics",
+    "data skills": "Data & Analytics",
+    "data analytics": "Data & Analytics",
+    "data & analytics": "Data & Analytics",
+    "backend": "Backend & APIs",
+    "back end": "Backend & APIs",
+    "backend & api": "Backend & APIs",
+    "backend & apis": "Backend & APIs",
+    "backend and apis": "Backend & APIs",
+    "tools": "Tools & Platforms",
+    "tools & platforms": "Tools & Platforms",
+    "tools and platforms": "Tools & Platforms",
+}
+
+
+def _canonical_skill_category_name(category: str) -> str:
+    """Normalize known category aliases without renaming unknown categories."""
+    normalized = re.sub(r"\s+", " ", _clean_text(category)).strip().casefold()
+    return _SKILL_CATEGORY_ALIASES.get(normalized, _clean_text(category).strip())
+
 def _normalize_skills(raw: Any) -> list[dict[str, Any]]:
     groups: list[dict[str, Any]] = []
 
     def add_group(category: str, skills: Any) -> None:
-        cleaned: list[str] = []
+        buckets: dict[str, list[str]] = {}
         for item in _string_list(skills):
             parts = [
                 part.strip()
                 for part in re.split(r"\s*[|,;]\s*", item)
                 if part.strip()
             ]
-            cleaned.extend(parts or [item])
+            for part in (parts or [item]):
+                # Correct known misclassifications (for example React under
+                # Backend & APIs) while preserving the supplied category for
+                # skills not covered by the deterministic alias map.
+                base_category = _canonical_skill_category_name(category) or "Skills"
+                target_category = _canonical_skill_category(part) or base_category
+                bucket = buckets.setdefault(target_category, [])
+                if part.casefold() not in {existing.casefold() for existing in bucket}:
+                    bucket.append(part)
 
-        cleaned = list(dict.fromkeys(cleaned))
-        if cleaned:
-            groups.append({
-                "category": category or "Skills",
-                "skills": cleaned,
-            })
+        for target_category, cleaned in buckets.items():
+            if cleaned:
+                groups.append({"category": target_category, "skills": cleaned})
 
     if isinstance(raw, dict):
         if "category" in raw or "skills" in raw:
@@ -738,7 +913,7 @@ def _normalize_skills(raw: Any) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
     index_by_category: dict[str, int] = {}
     for group in groups:
-        key = group["category"].lower()
+        key = group["category"].casefold()
         if key not in index_by_category:
             index_by_category[key] = len(merged)
             merged.append({
@@ -747,12 +922,14 @@ def _normalize_skills(raw: Any) -> list[dict[str, Any]]:
             })
         else:
             existing = merged[index_by_category[key]]["skills"]
+            existing_folded = {item.casefold() for item in existing}
             existing.extend(
-                item for item in group["skills"] if item not in existing
+                item for item in group["skills"] if item.casefold() not in existing_folded
             )
+            # Keep the set current for any additional aliases in this group.
+            existing_folded = {item.casefold() for item in existing}
 
     return merged
-
 
 def _normalize_experience(raw: Any) -> list[dict[str, Any]]:
     items = raw if isinstance(raw, list) else ([raw] if raw else [])
@@ -1391,6 +1568,29 @@ def _role_family(job_role: str) -> str:
     return "general"
 
 
+def _build_role_headline(job_role: str, resume_text: str) -> str:
+    """Build a truthful, deterministic headline for the selected target role."""
+    raw_role = re.sub(r"\s+", " ", _clean_text(job_role)).strip()
+    if not raw_role:
+        return ""
+
+    display_role = _display_target_role(raw_role)
+    # Expand the common short form without changing AI/ML Engineer into ML Engineer.
+    if re.match(r"(?i)^ml(?:\s+|[-/])", raw_role):
+        display_role = re.sub(r"(?i)^ML\b", "Machine Learning", display_role, count=1)
+
+    family = _role_family(raw_role)
+    evidence = []
+    for label, pattern in _ROLE_SKILL_EVIDENCE.get(family, []):
+        if re.search(pattern, resume_text or "", flags=re.IGNORECASE):
+            evidence.append(label)
+        if len(evidence) >= 3:
+            break
+
+    headline = f"Aspiring {display_role}"
+    return headline + (" | " + " | ".join(evidence) if evidence else "")
+
+
 def _english_join(items: list[str]) -> str:
     values = [item for item in items if item]
     if not values:
@@ -1639,6 +1839,7 @@ def _normalize_tailored_resume_payload(
     payload: dict[str, Any],
     resume_text: str,
     job_role: str = "",
+    degree_override: str = "",
 ) -> Dict[str, Any]:
     # Convert Gemini's flexible JSON into ResumeAI's canonical schema.
     source = payload if isinstance(payload, dict) else {}
@@ -1679,6 +1880,30 @@ def _normalize_tailored_resume_payload(
         for entry in education
     ]
 
+    # An explicit user-entered correction may replace the primary degree title.
+    # All institution, date, CGPA, and coursework details remain source-derived.
+    verified_degree = _clean_text(degree_override)[:160]
+    if verified_degree:
+        if education:
+            degree_index = next(
+                (
+                    index for index, entry in enumerate(education)
+                    if re.search(r"(?i)\b(?:b\.?\s*tech|b\.?\s*e\.?|bachelor)\b", _clean_text(entry.get("degree")))
+                ),
+                0,
+            )
+            education[degree_index] = {
+                **education[degree_index],
+                "degree": verified_degree,
+            }
+        else:
+            education = [{
+                "degree": verified_degree,
+                "institution": "",
+                "dates": "",
+                "details": [],
+            }]
+
     source_has_certifications, source_certification_lines = _extract_source_section(
         resume_text, "certifications"
     )
@@ -1712,7 +1937,11 @@ def _normalize_tailored_resume_payload(
     normalized = {
         "format_version": 1,
         "name": name,
-        "headline": _clean_text(source.get("headline")),
+        "headline": (
+            _build_role_headline(job_role, resume_text)
+            if _clean_text(job_role)
+            else _clean_text(source.get("headline"))
+        ),
         "contact_items": contact_items,
         "links": links,
         "location": location,
@@ -1742,6 +1971,7 @@ def tailor_resume(
     resume_text: str,
     job_role: str,
     job_description: str = "",
+    degree_override: str = "",
 ) -> Dict[str, Any]:
     system = (
         "You are ResumeAI's structured resume tailoring engine.\n\n"
@@ -1810,7 +2040,12 @@ def tailor_resume(
             model=OPENAI_MODEL,
         )
 
-    return _normalize_tailored_resume_payload(raw_payload, resume_text, job_role)
+    return _normalize_tailored_resume_payload(
+        raw_payload,
+        resume_text,
+        job_role,
+        degree_override,
+    )
 
 
 # RESUMEAI_COVER_LETTER_V2

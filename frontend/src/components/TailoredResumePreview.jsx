@@ -3,6 +3,36 @@ import "./TailoredResumePreview.css";
 
 const SECTION_ORDER = ["SUMMARY", "SKILLS", "EXPERIENCE", "PROJECTS", "EDUCATION", "CERTIFICATIONS", "KEY STRENGTHS", "ACHIEVEMENTS"];
 const normalize = (value) => String(value ?? "").trim();
+
+// RESUMEAI_PDF_QA_ENHANCEMENTS_V2
+export function normalizeDegreeTitle(value) {
+  const text = normalize(value);
+  if (/^B\.?\s*Tech\.?\s+(?:in\s+)?(?:AIML|AI\s*(?:&|and|\/)\s*ML)$/i.test(text)) {
+    return "B.Tech in Artificial Intelligence & Machine Learning";
+  }
+  return text;
+}
+
+export function splitCertificationItems(items) {
+  const values = Array.isArray(items) ? items : (items == null ? [] : [items]);
+  return values
+    .flatMap((item) => normalize(item).split(/\s+\|\s+/))
+    .map((item) => item.trim())
+    .filter((item) => item && !isPlaceholder(item));
+}
+
+export function getPdfLinkTarget(value) {
+  const text = normalize(value).replace(/^(?:Email|E-mail|Phone|Mobile|Tel|LinkedIn|GitHub|Portfolio|Website)\s*:\s*/i, "");
+  if (!text) return "";
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return `mailto:${text}`;
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^(?:www\.|linkedin\.com\/|github\.com\/)/i.test(text)) return `https://${text}`;
+  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?$/i.test(text)) return `https://${text}`;
+  const phone = text.replace(/[^\d+]/g, "");
+  if (/^\+?\d{8,15}$/.test(phone)) return `tel:${phone}`;
+  return "";
+}
+
 const contactDedupeKey = (value) => normalize(value)
   .replace(/^(?:Email|E-mail|Phone|Mobile|Tel|LinkedIn|GitHub|Portfolio|Website)\s*:\s*/i, "")
   .toLocaleLowerCase()
@@ -36,7 +66,7 @@ function cleanResumeModel(model) {
   if (!model || typeof model !== "object") return model;
   const cleanEntries = (items, kind) => (Array.isArray(items) ? items : []).filter((entry) => {
     if (!entry || typeof entry !== "object") return false;
-    const title = kind === "project" ? entry.name : kind === "education" ? entry.degree : entry.title;
+    const title = kind === "project" ? entry.name : kind === "education" ? normalizeDegreeTitle(entry.degree) : entry.title;
     const usableTitle = !isPlaceholder(title) && Boolean(normalize(title));
     const other = kind === "education"
       ? [entry.institution, entry.dates, ...(entry.details || [])]
@@ -58,11 +88,11 @@ function cleanResumeModel(model) {
     projects: cleanEntries(model.projects, "project"),
     education: cleanEntries(model.education, "education").map((entry) => ({
       ...entry,
-      degree: isPlaceholder(entry.degree) ? "" : entry.degree,
+      degree: isPlaceholder(entry.degree) ? "" : normalizeDegreeTitle(entry.degree),
       institution: isPlaceholder(entry.institution) ? "" : entry.institution,
       details: (Array.isArray(entry.details) ? entry.details : []).map(normalizeEducationDetail),
     })),
-    certifications: (Array.isArray(model.certifications) ? model.certifications : []).filter((item) => !isPlaceholder(item)),
+    certifications: splitCertificationItems(model.certifications),
     key_strengths: (Array.isArray(model.key_strengths) ? model.key_strengths : []).filter((item) => !isPlaceholder(item)),
     achievements: (Array.isArray(model.achievements) ? model.achievements : []).filter((item) => !isPlaceholder(item)),
   };
@@ -108,7 +138,7 @@ function parseLegacyResume(value) {
     experience: legacyEntries(sections.EXPERIENCE || []),
     projects: legacyProjects(sections.PROJECTS || []),
     education: legacyEntries(sections.EDUCATION || []),
-    certifications: clean(sections.CERTIFICATIONS || []),
+    certifications: splitCertificationItems(clean(sections.CERTIFICATIONS || [])),
     key_strengths: clean(sections["KEY STRENGTHS"] || []),
     achievements: clean(sections.ACHIEVEMENTS || []),
   };
@@ -165,7 +195,7 @@ export function resumeToPlainText(value) {
   if (model.skills?.length) { lines.push("", "SKILLS"); model.skills.forEach((group) => { if (group.skills?.length) lines.push(group.category + ": " + group.skills.join(", ")); }); }
   if (model.experience?.length) { lines.push("", "EXPERIENCE"); model.experience.forEach((entry) => { lines.push([entry.title, entry.company, entry.dates].filter(Boolean).join(" | ")); (entry.bullets || []).forEach((bullet) => lines.push("- " + bullet)); }); }
   if (model.projects?.length) { lines.push("", "PROJECTS"); model.projects.forEach((project) => { lines.push([project.name, project.dates].filter(Boolean).join(" | ")); if (project.technologies?.length) lines.push("Technologies: " + project.technologies.join(", ")); (project.bullets || []).forEach((bullet) => lines.push("- " + bullet)); }); }
-  if (model.education?.length) { lines.push("", "EDUCATION"); model.education.forEach((entry) => { lines.push([entry.degree, entry.institution, entry.dates].filter(Boolean).join(" | ")); (entry.details || []).forEach((detail) => lines.push(detail)); }); }
+  if (model.education?.length) { lines.push("", "EDUCATION"); model.education.forEach((entry) => { lines.push([normalizeDegreeTitle(entry.degree), entry.institution, entry.dates].filter(Boolean).join(" | ")); (entry.details || []).forEach((detail) => lines.push(detail)); }); }
   if (model.certifications?.length) { lines.push("", "CERTIFICATIONS"); model.certifications.forEach((item) => lines.push("- " + item)); }
   if (model.key_strengths?.length) { lines.push("", "KEY STRENGTHS"); model.key_strengths.forEach((item) => lines.push("- " + item)); }
   if (model.achievements?.length) { lines.push("", "ACHIEVEMENTS"); model.achievements.forEach((item) => lines.push("- " + item)); }
@@ -173,7 +203,7 @@ export function resumeToPlainText(value) {
 }
 
 const renderEntries = (items, kind) => items.map((entry, index) => {
-  const title = kind === "project" ? entry.name : kind === "education" ? entry.degree : entry.title;
+  const title = kind === "project" ? entry.name : kind === "education" ? normalizeDegreeTitle(entry.degree) : entry.title;
   const meta = kind === "project"
     ? [entry.dates].filter(Boolean).join(" • ")
     : kind === "education"
@@ -271,16 +301,59 @@ export function downloadTailoredResumePdf(value, targetRole = "Tailored Resume")
   const contacts = [
     ...(model.contact_items || []),
     ...(model.links || []),
-  ]
-    .map(normalize)
-    .filter(Boolean);
+  ].map(normalize).filter(Boolean);
 
   if (contacts.length) {
-    y = addPdfText(doc, contacts.join(" | "), margin, y, contentWidth, {
-      size: 8.0,
-      color: [82, 82, 82],
-      after: 0.45,
+    const fontSize = 8.0;
+    const lineHeight = 3.9;
+    const separator = " | ";
+    const rightEdge = margin + contentWidth;
+    let x = margin;
+
+    doc.setFont("Helvetica", "normal");
+    doc.setFontSize(fontSize);
+    doc.setTextColor(82, 82, 82);
+
+    contacts.forEach((item) => {
+      const target = getPdfLinkTarget(item);
+      const pieces = doc.splitTextToSize(item, contentWidth);
+      pieces.forEach((piece, pieceIndex) => {
+        const pieceWidth = doc.getTextWidth(piece);
+        const separatorWidth = x > margin ? doc.getTextWidth(separator) : 0;
+        if (x > margin && x + separatorWidth + pieceWidth > rightEdge) {
+          y += lineHeight;
+          x = margin;
+        }
+        if (x > margin) {
+          doc.text(separator, x, y);
+          x += doc.getTextWidth(separator);
+        }
+        // Make active contact links visually recognizable in the exported PDF.
+        if (target) {
+          doc.setTextColor(0, 92, 180);
+          doc.setDrawColor(0, 92, 180);
+        } else {
+          doc.setTextColor(82, 82, 82);
+        }
+        doc.text(piece, x, y);
+        if (target) {
+          doc.setLineWidth(0.18);
+          doc.line(x, y + 0.65, x + pieceWidth, y + 0.65);
+        }
+        if (target && typeof doc.link === "function") {
+          // jsPDF link rectangles use top-left coordinates; y is the text baseline.
+          doc.link(x, y - 2.65, Math.max(pieceWidth, 1), 3.35, { url: target });
+        }
+        // Keep separators and non-link contact text in the normal gray color.
+        doc.setTextColor(82, 82, 82);
+        x += pieceWidth;
+        if (pieceIndex < pieces.length - 1) {
+          y += lineHeight;
+          x = margin;
+        }
+      });
     });
+    y += lineHeight + 0.45;
   }
 
   if (model.location) {
@@ -491,7 +564,7 @@ export function downloadTailoredResumePdf(value, targetRole = "Tailored Resume")
     sectionTitle("Education", 12);
 
     model.education.forEach((entry) => {
-      const heading = [entry.degree, entry.institution, entry.dates]
+      const heading = [normalizeDegreeTitle(entry.degree), entry.institution, entry.dates]
         .filter(Boolean)
         .join(" | ");
 

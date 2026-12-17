@@ -89,6 +89,7 @@ export default function Dashboard() {
   const [file, setFile] = useState(null);
   const [storedResume, setStoredResume] = useState(null);
   const [jobRole, setJobRole] = useState("AI/ML Engineer");
+  const [degreeOverride, setDegreeOverride] = useState("");
   const [result, setResult] = useState(null);
   // Role tied to the result currently being displayed; the editable target can change before re-analysis.
   const [analysisJobRole, setAnalysisJobRole] = useState("");
@@ -759,6 +760,7 @@ export default function Dashboard() {
     if (file) formData.append("file", file);
     else if (storedResume?.id) formData.append("resume_id", String(storedResume.id));
     formData.append("job_role", targetRole);
+    formData.append("degree_override", degreeOverride.trim());
     setRewriteLoading(true);
     try {
       const res = await api.post("/rewrite", formData);
@@ -1958,6 +1960,20 @@ export default function Dashboard() {
         </div>
         {renderUploadPanel(true)}
         {renderRoleCard()}
+        <section className="da-card form-card" aria-label="Verified education correction">
+          <div className="field-label">Verified degree title (optional)</div>
+          <input
+            className="da-input"
+            value={degreeOverride}
+            onChange={(event) => setDegreeOverride(event.target.value)}
+            maxLength={160}
+            placeholder="e.g. B.Tech in Artificial Intelligence & Machine Learning"
+            aria-label="Verified degree title"
+          />
+          <div className="form-footer">
+            <span>Enter the exact degree title shown on your official marksheet or transcript. Only the degree title is corrected; institution, dates, CGPA and coursework remain source-based.</span>
+          </div>
+        </section>
         <div className="action-row">
           <button className="primary-button" onClick={handleRewrite} disabled={rewriteLoading || !hasResume}>
             {rewriteLoading ? <><RefreshCw size={16} className="spin" /> Building your resume...</> : <><Sparkles size={16} /> Build tailored resume</>}
