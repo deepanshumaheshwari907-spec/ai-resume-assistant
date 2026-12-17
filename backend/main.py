@@ -1595,6 +1595,8 @@ async def rewrite_resume_endpoint(
 
     job_role: str = Form("Software Engineer"),
 
+    degree_override: str = Form(""),
+
     current_user: User = Depends(get_current_user),
 
     db: Session = Depends(get_db),
@@ -1610,6 +1612,8 @@ async def rewrite_resume_endpoint(
             resume_text,
 
             job_role.strip()[:200] or "Software Engineer",
+
+            degree_override=degree_override.strip()[:160],
 
         )
 

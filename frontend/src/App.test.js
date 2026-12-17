@@ -1,10 +1,17 @@
-import { render, screen } from '@testing-library/react';
+﻿import { render, screen } from '@testing-library/react';
 import App from './App';
 
-test('renders ResumeAI landing page', () => {
+test('renders the sandboxed ResumeAI landing page iframe', () => {
   render(<App />);
 
-  expect(screen.getByText(/ResumeAI/i)).toBeInTheDocument();
-  expect(screen.getByText(/Land Your Dream Job/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /Analyze My Resume Free/i })).toBeInTheDocument();
+  const landingFrame = screen.getByTitle(
+    'ResumeAI — Application Intelligence'
+  );
+
+  expect(landingFrame).toBeInTheDocument();
+  expect(landingFrame.getAttribute('src')).toContain(
+    '/landing-pages/resumeai.html'
+  );
+  expect(landingFrame.getAttribute('sandbox')).toContain('allow-scripts');
+  expect(landingFrame.getAttribute('sandbox')).toContain('allow-forms');
 });
